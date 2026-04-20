@@ -1,0 +1,74 @@
+import { ApolloServer, HeaderMap } from "@apollo/server";
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { typeDefs, resolvers } from "../src/schema.js";
+
+const server = new ApolloServer<Record<string, never>>({
+  typeDefs,
+  resolvers,
+});
+
+server.startInBackgroundHandlingStartupErrorsByLoggingAndFailingAllRequests();
+
+function setCorsHeaders(res: VercelResponse): void {
+  const origin = process.env.CORS_ORIGIN ?? "*";
+  res.setHeader("Access-Control-Allow-Origin", origin);
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+}
+
+export default async function handler(
+  req: VercelRequest,
+  res: VercelResponse
+): Promise<void> {
+  setCorsHeaders(res);
+
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
+
+  if (req.method !== "POST") {
+    res.status(405).end();
+    return;
+  }
+
+  const headers = new HeaderMap();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (value !== undefined) {
+      headers.set(key, Array.isArray(value) ? value.join(", ") : value);
+    }
+  }
+
+  const rawUrl = req.url ?? "";
+  const qIdx = rawUrl.indexOf("?");
+  const search = qIdx >= 0 ? rawUrl.slice(qIdx) : "";
+
+  const httpResponse = await server.executeHTTPGraphQLRequest({
+    httpGraphQLRequest: {
+      method: req.method,
+      headers,
+      search,
+      body: req.body,
+    },
+    context: async () => ({}),
+  });
+
+  for (const [key, value] of httpResponse.headers) {
+    res.setHeader(key, value);
+  }
+
+  // Ensure CORS headers are always present (Apollo must not override them)
+  setCorsHeaders(res);
+
+  const status = httpResponse.status ?? 200;
+
+  if (httpResponse.body.kind === "complete") {
+    res.status(status).send(httpResponse.body.string);
+  } else {
+    res.status(status);
+    for await (const chunk of httpResponse.body.asyncIterator) {
+      res.write(chunk);
+    }
+    res.end();
+  }
+}
