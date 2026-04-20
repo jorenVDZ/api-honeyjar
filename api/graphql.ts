@@ -70,12 +70,25 @@ export default async function handler(
   // Ensure CORS headers are always present (Apollo must not override them)
   setCorsHeaders(res);
 
-  const status = httpResponse.status ?? 200;
+  let httpStatus = httpResponse.status ?? 200;
 
   if (httpResponse.body.kind === "complete") {
-    res.status(status).send(httpResponse.body.string);
+    // Check if the GraphQL response contains any FORBIDDEN errors → HTTP 403
+    try {
+      const parsed = JSON.parse(httpResponse.body.string) as {
+        errors?: Array<{ extensions?: { code?: string } }>;
+      };
+      if (
+        parsed.errors?.some((e) => e.extensions?.code === "FORBIDDEN")
+      ) {
+        httpStatus = 403;
+      }
+    } catch {
+      // Unparseable body — leave status as-is
+    }
+    res.status(httpStatus).send(httpResponse.body.string);
   } else {
-    res.status(status);
+    res.status(httpStatus);
     for await (const chunk of httpResponse.body.asyncIterator) {
       res.write(chunk);
     }

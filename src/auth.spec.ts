@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { VercelRequest } from "@vercel/node";
-import { extractBearerToken, buildContext } from "./auth.js";
+import { extractBearerToken, buildContext, requireAdmin } from "./auth.js";
+import type { AppContext } from "./auth.js";
 
 // ── extractBearerToken ────────────────────────────────────────────────────────
 
@@ -71,5 +72,38 @@ describe("buildContext", () => {
     mockGetUser.mockResolvedValue({ data: { user: fakeUser }, error: null });
     const result = await buildContext(makeReq("Bearer validtoken"));
     expect(result).toEqual({ user: fakeUser });
+  });
+});
+
+// ── requireAdmin ──────────────────────────────────────────────────────────────
+
+function makeCtx(role?: string): AppContext {
+  return {
+    user: {
+      id: "user-1",
+      app_metadata: role ? { role } : {},
+    },
+  } as unknown as AppContext;
+}
+
+describe("requireAdmin", () => {
+  it("does not throw when user has app_metadata.role === 'admin'", () => {
+    expect(() => requireAdmin(makeCtx("admin"))).not.toThrow();
+  });
+
+  it("throws GraphQLError with code FORBIDDEN when user has no role", () => {
+    expect(() => requireAdmin(makeCtx())).toThrow(
+      expect.objectContaining({
+        extensions: { code: "FORBIDDEN" },
+      })
+    );
+  });
+
+  it("throws GraphQLError with code FORBIDDEN when user has role 'viewer'", () => {
+    expect(() => requireAdmin(makeCtx("viewer"))).toThrow(
+      expect.objectContaining({
+        extensions: { code: "FORBIDDEN" },
+      })
+    );
   });
 });

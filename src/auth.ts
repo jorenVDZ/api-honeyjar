@@ -1,3 +1,4 @@
+import { GraphQLError } from "graphql";
 import type { User } from "@supabase/supabase-js";
 import type { VercelRequest } from "@vercel/node";
 import { supabase } from "./supabase.js";
@@ -25,4 +26,14 @@ export async function buildContext(
   if (error || !data.user) return null;
 
   return { user: data.user };
+}
+
+// Throws GraphQLError with extensions.code 'FORBIDDEN' if user is not admin.
+// Admin check: context.user.app_metadata.role === 'admin'
+export function requireAdmin(context: AppContext): void {
+  if (context.user.app_metadata?.["role"] !== "admin") {
+    throw new GraphQLError("Forbidden", {
+      extensions: { code: "FORBIDDEN" },
+    });
+  }
 }

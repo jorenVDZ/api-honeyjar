@@ -1,9 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 
-vi.mock("../src/auth.js", () => ({
-  buildContext: vi.fn(),
+vi.mock("../src/supabase.js", () => ({
+  supabase: { auth: { getUser: vi.fn() } },
 }));
+
+vi.mock("../src/auth.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/auth.js")>();
+  return {
+    ...actual,
+    buildContext: vi.fn(),
+  };
+});
 
 import { buildContext } from "../src/auth.js";
 import handler from "../api/graphql.js";
@@ -12,6 +20,12 @@ const mockBuildContext = buildContext as ReturnType<typeof vi.fn>;
 
 const fakeUser = { id: "user-1", email: "test@example.com" };
 const fakeCtx = { user: fakeUser };
+const fakeAdminUser = {
+  id: "admin-1",
+  email: "admin@example.com",
+  app_metadata: { role: "admin" },
+};
+const fakeAdminCtx = { user: fakeAdminUser };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -138,5 +152,36 @@ describe("api/graphql handler", () => {
     await handler(req, res);
 
     expect(res._headers["access-control-allow-origin"]).toBeDefined();
+  });
+
+  it("mutation adminPing from non-admin → 403 with FORBIDDEN error", async () => {
+    // fakeCtx has no app_metadata.role → not admin
+    mockBuildContext.mockResolvedValue(fakeCtx);
+    const req = makeReq("POST", { query: "mutation { adminPing }" });
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res._status).toBe(403);
+    const body =
+      typeof res._body === "string" ? JSON.parse(res._body) : res._body;
+    expect(
+      (body.errors as Array<{ extensions?: { code?: string } }>).some(
+        (e) => e.extensions?.code === "FORBIDDEN"
+      )
+    ).toBe(true);
+  });
+
+  it("mutation adminPing from admin → 200 with data.adminPing = pong", async () => {
+    mockBuildContext.mockResolvedValue(fakeAdminCtx);
+    const req = makeReq("POST", { query: "mutation { adminPing }" });
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res._status).toBe(200);
+    const body =
+      typeof res._body === "string" ? JSON.parse(res._body) : res._body;
+    expect(body).toMatchObject({ data: { adminPing: "pong" } });
   });
 });
