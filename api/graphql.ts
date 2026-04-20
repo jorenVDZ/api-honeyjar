@@ -1,8 +1,9 @@
 import { ApolloServer, HeaderMap } from "@apollo/server";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { typeDefs, resolvers } from "../src/schema.js";
+import { type AppContext, buildContext } from "../src/auth.js";
 
-const server = new ApolloServer<Record<string, never>>({
+const server = new ApolloServer<AppContext>({
   typeDefs,
   resolvers,
 });
@@ -32,6 +33,15 @@ export default async function handler(
     return;
   }
 
+  const ctx = await buildContext(req);
+  if (!ctx) {
+    res
+      .status(401)
+      .setHeader("Content-Type", "application/json")
+      .send(JSON.stringify({ errors: [{ message: "Unauthorized" }] }));
+    return;
+  }
+
   const headers = new HeaderMap();
   for (const [key, value] of Object.entries(req.headers)) {
     if (value !== undefined) {
@@ -50,7 +60,7 @@ export default async function handler(
       search,
       body: req.body,
     },
-    context: async () => ({}),
+    context: async () => ctx,
   });
 
   for (const [key, value] of httpResponse.headers) {

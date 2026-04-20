@@ -1,6 +1,23 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+
+vi.mock("../src/auth.js", () => ({
+  buildContext: vi.fn(),
+}));
+
+import { buildContext } from "../src/auth.js";
 import handler from "../api/graphql.js";
+
+const mockBuildContext = buildContext as ReturnType<typeof vi.fn>;
+
+const fakeUser = { id: "user-1", email: "test@example.com" };
+const fakeCtx = { user: fakeUser };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  // Default: authenticated
+  mockBuildContext.mockResolvedValue(fakeCtx);
+});
 
 /** Minimal VercelRequest mock */
 function makeReq(
@@ -54,7 +71,32 @@ function makeRes(): VercelResponse & {
 }
 
 describe("api/graphql handler", () => {
-  it("POST { health } → 200 with data.health = ok", async () => {
+  it("POST with no auth → 401", async () => {
+    mockBuildContext.mockResolvedValue(null);
+    const req = makeReq("POST", { query: "{ health }" });
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res._status).toBe(401);
+    const body =
+      typeof res._body === "string" ? JSON.parse(res._body) : res._body;
+    expect(body).toMatchObject({ errors: [{ message: "Unauthorized" }] });
+  });
+
+  it("POST with invalid token → 401", async () => {
+    mockBuildContext.mockResolvedValue(null);
+    const req = makeReq("POST", { query: "{ health }" }, {
+      authorization: "Bearer invalid",
+    });
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res._status).toBe(401);
+  });
+
+  it("POST { health } with valid token → 200 with data.health = ok", async () => {
     const req = makeReq("POST", { query: "{ health }" });
     const res = makeRes();
 
